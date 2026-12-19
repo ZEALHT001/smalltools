@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.spec.bak
+app/resources/bin/*.exe
+app/resources/bin/*.dll
+app/resources/models/*.onnx
+app/resources/models/*.rnnn
+app/resources/ffmpeg-LICENSE.txt
+*.part
+.pytest_cache/
+.DS_Store

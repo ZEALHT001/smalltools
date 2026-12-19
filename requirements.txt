@@ -1,0 +1,7 @@
+customtkinter==6.0.0
+tkinterdnd2==0.7.0
+Pillow==13.0.0
+numpy==2.5.5
+sherpa-onnx==2.0.4
+requests==2.34.2
+yt-dlp==2026.12.12
