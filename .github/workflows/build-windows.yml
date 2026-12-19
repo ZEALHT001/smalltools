@@ -114,7 +114,10 @@ jobs:
           $src = Join-Path $tmp "smoke.wav"
           $edge = "app\resources\bin\ffmpeg.exe"
           & $edge -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:duration=2" -c:a pcm_s16le -y $src
-          $p = Start-Process -FilePath ".\dist\MusicToolbox.exe" -ArgumentList "--run", "convert", "--params", '{"format":"mp3_192"}', $src -Wait -PassThru
+          # Start-Process joins arguments without quoting; escape the JSON quotes
+          # so the C runtime receives {"format":"mp3_192"} as one argument.
+          $params = '{\"format\":\"mp3_192\"}'
+          $p = Start-Process -FilePath ".\dist\MusicToolbox.exe" -ArgumentList "--run", "convert", "--params", $params, $src -Wait -PassThru
           $mp3 = Join-Path $tmp "smoke_转换.mp3"
           if ($p.ExitCode -ne 0) { throw "转换失败 (exit $($p.ExitCode))" }
           if (-not (Test-Path $mp3)) { throw "未找到输出文件: $mp3" }
