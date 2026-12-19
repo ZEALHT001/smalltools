@@ -84,6 +84,26 @@ a = Analysis(
     optimize=0,
 )
 
+# PyInstaller's dependency scan sees the PE imports of the bundled
+# resources/bin/ffmpeg.exe and ffprobe.exe and copies their DLLs a second time
+# to the bundle root, even though ffmpeg loads them from its own directory.
+# Drop those root-level duplicates (they were ~210 MB in the Windows build).
+_bin_dlls = {p.name.lower() for p in (RESOURCES / "bin").glob("*.dll")}
+
+def _is_duplicate_ffmpeg_dll(entry):
+    dest, _src, code = entry
+    name = dest.replace("\\", "/")
+    if code not in ("BINARY", "EXTENSION"):
+        return False
+    if "/" in name:
+        return False
+    return name.lower() in _bin_dlls
+
+_before = len(a.binaries)
+a.binaries = [entry for entry in a.binaries if not _is_duplicate_ffmpeg_dll(entry)]
+if len(a.binaries) != _before:
+    print(f"[spec] dropped {_before - len(a.binaries)} duplicate ffmpeg DLL copies")
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
