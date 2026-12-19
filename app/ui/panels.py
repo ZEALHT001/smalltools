@@ -61,7 +61,10 @@ class BasePanel(ctk.CTkToplevel):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda e: self.close())
         self._ui_queue: "queue.Queue[Callable[[], None]]" = queue.Queue()
-        self.after(80, self._drain_ui_queue)
+        # ``ui()`` is called from worker threads, so the queue must only be
+        # touched from the Tk thread here.  A 120 ms poll is cheap and keeps
+        # idle dialogs from waking the event loop unnecessarily often.
+        self.after(120, self._drain_ui_queue)
         _center(self, width, height, parent)
 
     def _drain_ui_queue(self) -> None:
@@ -77,7 +80,7 @@ class BasePanel(ctk.CTkToplevel):
             except Exception:
                 traceback.print_exc()
         try:
-            self.after(80, self._drain_ui_queue)
+            self.after(120, self._drain_ui_queue)
         except Exception:
             pass
 

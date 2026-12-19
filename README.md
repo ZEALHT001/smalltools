@@ -1,6 +1,6 @@
 # 音乐工具箱（Music Toolbox）
 
-面向音乐老师的 Windows 单文件小工具：把音频、视频、照片或歌词文件拖到卡片上，就能完成常见的课堂音视频处理。打开一个 `MusicToolbox.exe` 即可使用，不需要另外安装 Python 或 FFmpeg。
+面向音乐老师的 Windows 小工具：把音频、视频、照片或歌词文件拖到卡片上，就能完成常见的课堂音视频处理。下载并解压一次，以后双击 `MusicToolbox.exe` 即可使用，不需要另外安装 Python 或 FFmpeg。
 
 ## 功能
 
@@ -15,9 +15,11 @@
 
 ## 下载
 
-到 [Releases](../../releases) 下载 `MusicToolbox.exe` 和 `MusicToolbox.exe.sha256`。
+到 [Releases](../../releases) 下载 `MusicToolbox-portable-win64.zip` 和 `MusicToolbox-portable-win64.zip.sha256`，解压到一个固定文件夹（例如 `D:\音乐工具箱`），双击里面的 `MusicToolbox.exe` 即可。之后每次启动无需解压，通常在 1~2 秒内打开。
 
+- 解压后请保留整个文件夹，不要只把 `MusicToolbox.exe` 单独拷走（旁边的 `_internal` 目录必须一起保留）。
 - 首次运行若出现 SmartScreen 提示，点 **更多信息 → 仍要运行**。
+- 升级时下载新压缩包，解压后覆盖旧文件夹即可。
 - 下载功能需要联网；其余处理完全本机完成。
 - 下载仅处理公开可播放的免费内容，会员/付费内容、登录私密内容和 DRM 不在支持范围。
 
@@ -55,9 +57,9 @@ python -m PyInstaller --noconfirm --clean packaging/music_toolbox.spec
 
 1. 拉取并校验固定版本的 ffmpeg、人声分离模型、降噪模型（SHA-256 记录在 `scripts/assets_manifest.py`）；
 2. 断言 ffmpeg 含 `rubberband`、`arnndn` 等滤镜与 `libx264`、`aac`、`libmp3lame` 编码器；
-3. 运行测试，用 PyInstaller 打出单文件 `MusicToolbox.exe`；
+3. 运行测试，用 PyInstaller 打出便携文件夹 `dist/MusicToolbox/`；
 4. 用 `--self-check` 与一次真实转换做冒烟测试；
-5. 自动创建 GitHub Release，附 `MusicToolbox.exe`、`MusicToolbox.exe.sha256`、`THIRD_PARTY_NOTICES.zip`。
+5. 压缩成 `MusicToolbox-portable-win64.zip` 并生成 `.sha256`，自动创建 GitHub Release。
 
 发布前把 `app/__init__.py` 里的 `__version__` 改成与标签一致（例如 `v1.0.0` ↔ `1.0.0`）。
 

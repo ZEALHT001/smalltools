@@ -24,9 +24,19 @@ def resource_path(*parts: str) -> Path:
     return resource_root().joinpath(*parts)
 
 
+_data_dir_cache: tuple[str, Path] | None = None
+
+
 def data_dir() -> Path:
-    """Per-user writable data directory (%APPDATA%\\MusicToolbox on Windows)."""
-    override = os.environ.get("MUSICTOOLBOX_DATA_DIR")
+    """Per-user writable data directory (%APPDATA%\\MusicToolbox on Windows).
+
+    The resolved path is cached: every settings read used to recompute the
+    platform directory and call ``mkdir`` again.
+    """
+    global _data_dir_cache
+    override = os.environ.get("MUSICTOOLBOX_DATA_DIR") or ""
+    if _data_dir_cache is not None and _data_dir_cache[0] == override:
+        return _data_dir_cache[1]
     if override:
         base = Path(override)
     elif os.name == "nt":
@@ -35,7 +45,11 @@ def data_dir() -> Path:
         base = Path.home() / "Library" / "Application Support" / APP_FOLDER
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / APP_FOLDER
-    base.mkdir(parents=True, exist_ok=True)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    _data_dir_cache = (override, base)
     return base
 
 

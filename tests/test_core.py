@@ -123,3 +123,14 @@ def test_queue_failure_is_reported():
         time.sleep(0.02)
     q.close()
     assert t.status == STATUS_FAILED and "坏了" in t.error
+
+
+def test_data_dir_is_cached(monkeypatch, tmp_path):
+    from app.core import paths
+
+    monkeypatch.setattr(paths, "_data_dir_cache", None)
+    monkeypatch.setenv("MUSICTOOLBOX_DATA_DIR", str(tmp_path / "data"))
+    first = paths.data_dir()
+    assert first == tmp_path / "data"
+    # A second call must not re-run mkdir; it also returns the same object.
+    assert paths.data_dir() is first

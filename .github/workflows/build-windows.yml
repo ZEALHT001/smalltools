@@ -86,11 +86,12 @@ jobs:
         run: |
           python -m pytest tests -q -m "not slow"
 
-      - name: Build single exe (PyInstaller)
+      - name: Build portable folder (PyInstaller)
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean packaging/music_toolbox.spec
           Get-ChildItem dist
+          Get-ChildItem dist\MusicToolbox | Select-Object Name
 
       - name: Smoke test exe (--self-check)
         shell: pwsh
@@ -99,7 +100,7 @@ jobs:
           Remove-Item $report -ErrorAction SilentlyContinue
           # The exe is a GUI-subsystem binary, so PowerShell's & operator does not
           # wait for it. Start-Process -Wait gives us the real exit code.
-          $p = Start-Process -FilePath ".\dist\MusicToolbox.exe" -ArgumentList "--self-check", "--report", $report -Wait -PassThru
+          $p = Start-Process -FilePath ".\dist\MusicToolbox\MusicToolbox.exe" -ArgumentList "--self-check", "--report", $report -Wait -PassThru
           if (Test-Path $report) { Get-Content $report -Raw }
           if ($p.ExitCode -ne 0) { throw "self-check 失败 (exit $($p.ExitCode))" }
           if (-not (Test-Path $report)) { throw "self-check 未生成报告文件" }
@@ -117,7 +118,7 @@ jobs:
           # Start-Process joins arguments without quoting; escape the JSON quotes
           # so the C runtime receives {"format":"mp3_192"} as one argument.
           $params = '{\"format\":\"mp3_192\"}'
-          $p = Start-Process -FilePath ".\dist\MusicToolbox.exe" -ArgumentList "--run", "convert", "--params", $params, $src -Wait -PassThru
+          $p = Start-Process -FilePath ".\dist\MusicToolbox\MusicToolbox.exe" -ArgumentList "--run", "convert", "--params", $params, $src -Wait -PassThru
           $mp3 = Join-Path $tmp "smoke_转换.mp3"
           if ($p.ExitCode -ne 0) { throw "转换失败 (exit $($p.ExitCode))" }
           if (-not (Test-Path $mp3)) { throw "未找到输出文件: $mp3" }
@@ -127,12 +128,17 @@ jobs:
       - name: Package release artifacts
         shell: pwsh
         run: |
-          $sha = (Get-FileHash dist\MusicToolbox.exe -Algorithm SHA256).Hash.ToLower()
-          "$sha  MusicToolbox.exe" | Out-File -Encoding ascii dist\MusicToolbox.exe.sha256
-          Copy-Item app\resources\ffmpeg-LICENSE.txt dist\ffmpeg-LICENSE.txt
-          Copy-Item THIRD_PARTY_NOTICES.md dist\THIRD_PARTY_NOTICES.md
-          Compress-Archive -Path dist\ffmpeg-LICENSE.txt, dist\THIRD_PARTY_NOTICES.md -DestinationPath dist\THIRD_PARTY_NOTICES.zip -Force
-          Remove-Item dist\ffmpeg-LICENSE.txt, dist\THIRD_PARTY_NOTICES.md
+          $folder = "dist\MusicToolbox"
+          $mainExe = Join-Path $folder "MusicToolbox.exe"
+          $zip = "dist\MusicToolbox-portable-win64.zip"
+          Copy-Item app\resources\ffmpeg-LICENSE.txt "$folder\ffmpeg-LICENSE.txt"
+          Copy-Item THIRD_PARTY_NOTICES.md "$folder\THIRD_PARTY_NOTICES.md"
+          Copy-Item docs\USAGE.txt "$folder\README-使用说明.txt"
+          Remove-Item $zip -ErrorAction SilentlyContinue
+          Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
+          $shaZip = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$shaZip  MusicToolbox-portable-win64.zip" | Out-File -Encoding ascii dist\MusicToolbox-portable-win64.zip.sha256
+          Compress-Archive -Path THIRD_PARTY_NOTICES.md, docs\USAGE.txt, app\resources\ffmpeg-LICENSE.txt -DestinationPath dist\THIRD_PARTY_NOTICES.zip -Force
           Get-ChildItem dist
 
       - name: Upload artifact
@@ -140,8 +146,8 @@ jobs:
         with:
           name: MusicToolbox-windows-x64
           path: |
-            dist/MusicToolbox.exe
-            dist/MusicToolbox.exe.sha256
+            dist/MusicToolbox-portable-win64.zip
+            dist/MusicToolbox-portable-win64.zip.sha256
             dist/THIRD_PARTY_NOTICES.zip
           if-no-files-found: error
 
@@ -150,8 +156,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/MusicToolbox.exe
-            dist/MusicToolbox.exe.sha256
+            dist/MusicToolbox-portable-win64.zip
+            dist/MusicToolbox-portable-win64.zip.sha256
             dist/THIRD_PARTY_NOTICES.zip
           generate_release_notes: true
           body_path: docs/RELEASE_NOTES.md

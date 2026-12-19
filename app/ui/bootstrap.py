@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import traceback
 
 from .. import APP_NAME, __version__
@@ -40,10 +41,21 @@ def _set_windows_app_id() -> None:
         pass
 
 
+def _purge_cache_in_background() -> None:
+    """Disk housekeeping that must not delay the first window."""
+    def work() -> None:
+        try:
+            purge_expired_cache()
+        except Exception:
+            pass
+
+    threading.Thread(target=work, name="music-toolbox-cache-purge", daemon=True).start()
+
+
 def main() -> int:
     _enable_dpi_awareness()
     _set_windows_app_id()
-    purge_expired_cache()
+    _purge_cache_in_background()
     try:
         from .main_window import MainWindow
 

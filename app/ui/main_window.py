@@ -24,6 +24,7 @@ from ..core.settings import settings
 from ..core.tasks import STATUS_DONE, STATUS_FAILED, STATUS_LABELS, Task, TaskQueue
 from ..log import get_logger
 from . import dragdrop, theme
+from .card_grid import CardGrid
 from .panels import (
     AboutDialog,
     AssemblePanel,
@@ -31,7 +32,6 @@ from .panels import (
     DownloadPanel,
     RunPanel,
     SettingsDialog,
-    _fmt_time,
 )
 from .theme import font
 
@@ -47,70 +47,13 @@ SUPPORTED_DROP_SUFFIXES = {
 }
 
 
-class DropCard(ctk.CTkFrame):
-    """A large clickable/droppable card representing one operation."""
-
-    def __init__(self, parent, op: Op, app: "MainWindow", color: str):
-        super().__init__(parent, fg_color=theme.PANEL, corner_radius=16, border_width=1,
-                         border_color=theme.BORDER, height=126)
-        self.op = op
-        self.app = app
-        self.color = color
-        self._highlighted = False
-        self.grid_propagate(False)
-        self.pack_propagate(False)
-
-        top = ctk.CTkFrame(self, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(12, 0))
-        icon_box = ctk.CTkLabel(top, text=op.icon, font=font(26), width=44, height=44,
-                                fg_color=theme.PANEL_SOFT, corner_radius=10, text_color=color)
-        icon_box.pack(side="left")
-        ctk.CTkLabel(top, text=op.title, font=font(16, "bold"), text_color=theme.TEXT,
-                     anchor="w").pack(side="left", padx=(10, 0))
-        self._badge = ctk.CTkLabel(top, text="", font=font(11), text_color=theme.TEXT_MUTED)
-        self._badge.pack(side="right")
-
-        ctk.CTkLabel(self, text=op.subtitle, font=font(12), text_color=theme.TEXT_MUTED,
-                     justify="left", wraplength=230, anchor="w").pack(
-            fill="x", padx=16, pady=(8, 0))
-
-        self._bind_recursive(self)
-
-    def _bind_recursive(self, widget) -> None:
-        try:
-            widget.bind("<Button-1>", lambda e, o=self.op: self.app.on_card_click(o), add="+")
-            widget.configure(cursor="hand2")
-            widget.bind("<Enter>", lambda e: self._set_hover(True), add="+")
-            widget.bind("<Leave>", lambda e: self._set_hover(False), add="+")
-        except Exception:
-            pass
-        for child in widget.winfo_children():
-            self._bind_recursive(child)
-
-    def _set_hover(self, on: bool) -> None:
-        if self._highlighted:
-            return
-        self.configure(border_color=theme.ACCENT if on else theme.BORDER,
-                       fg_color=theme.PANEL if not on else "#FAFBFF")
-
-    def set_highlight(self, on: bool) -> None:
-        self._highlighted = on
-        self.configure(
-            border_color=self.color if on else theme.BORDER,
-            border_width=2 if on else 1,
-            fg_color=theme.DROP_HIGHLIGHT if on else theme.PANEL,
-        )
-
-    def set_badge(self, text: str) -> None:
-        self._badge.configure(text=text)
-
-
 class QueueRow(ctk.CTkFrame):
     def __init__(self, parent, task: Task, app: "MainWindow"):
         super().__init__(parent, fg_color=theme.PANEL, corner_radius=10)
         self.task = task
         self.app = app
         self._closed = False
+        self._last_progress_msg = ""
 
         left = ctk.CTkFrame(self, fg_color="transparent")
         left.pack(side="left", fill="x", expand=True, padx=12, pady=8)
@@ -184,6 +127,17 @@ class QueueRow(ctk.CTkFrame):
         if self.task.status == STATUS_FAILED and hasattr(self.app, "retry_task"):
             self.app.retry_task(self.task)
 
+    def update_progress(self) -> None:
+        """Cheap refresh for a running task (called on a throttle timer)."""
+        if self._closed or self.task.status != "running":
+            return
+        if self.task.progress is not None:
+            self._bar.set(max(0.0, min(1.0, self.task.progress)))
+        msg = self.task.message or ""
+        if msg and msg != self._last_progress_msg:
+            self._last_progress_msg = msg
+            self._sub.configure(text=msg, text_color=theme.TEXT_MUTED)
+
     def update_view(self) -> None:
         if self._closed:
             return
@@ -235,6 +189,7 @@ def registry_for(op_id: str):
 class MainWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
+        theme.font.cache_clear()
         theme.apply_theme()
         self.title(f"{APP_NAME} {__version__}")
         self.geometry("1180x780")
@@ -244,13 +199,13 @@ class MainWindow(ctk.CTk):
 
         dragdrop.enable_dnd(self)
 
-        self._op_cards: dict[str, DropCard] = {}
         self._queue_rows: dict[int, QueueRow] = {}
         self._category = "all"
-        self._drop_hover: DropCard | None = None
+        self._drop_target: Op | None = None
         self._last_dir = str(Path.home())
         self._pending_retry: dict[int, Task] = {}
         self._refresh_job: str | None = None
+        self._progress_job: str | None = None
         self._closed = False
 
         self._build_layout()
@@ -266,17 +221,16 @@ class MainWindow(ctk.CTk):
 
     # ------------------------------------------------------------------ UI
     def _set_icon(self) -> None:
+        if os.name != "nt":
+            return
         try:
             from ..core.paths import resource_path
 
-            icon = resource_path("icon.ico") if os.name == "nt" else resource_path("icon.png")
+            icon = resource_path("icon.ico")
             if icon.is_file():
-                from PIL import Image
-
-                img = Image.open(icon)
-                self._icon = ctk.CTkImage(light_image=img, size=(64, 64)) if hasattr(ctk, "CTkImage") else None
-                if os.name == "nt":
-                    self.iconbitmap(str(icon))
+                # iconbitmap alone is enough on Windows; loading the PNG via
+                # Pillow/CTkImage on startup cost time and was never displayed.
+                self.iconbitmap(str(icon))
         except Exception:
             pass
 
@@ -331,10 +285,19 @@ class MainWindow(ctk.CTk):
         center = ctk.CTkFrame(main, fg_color="transparent")
         center.pack(side="left", fill="both", expand=True)
 
-        self._cards_area = ctk.CTkScrollableFrame(center, fg_color="transparent")
-        self._cards_area.pack(fill="both", expand=True, padx=(16, 8), pady=(14, 0))
-        for col in range(3):
-            self._cards_area.grid_columnconfigure(col, weight=1, uniform="cards")
+        cards_wrap = ctk.CTkFrame(center, fg_color="transparent")
+        cards_wrap.pack(fill="both", expand=True, padx=(16, 8), pady=(14, 0))
+        # A plain ttk scrollbar avoids CustomTkinter redrawing a rounded bitmap
+        # on every scroll step, which made dragging the bar feel sluggish.
+        import tkinter.ttk as ttk
+
+        self._cards_scrollbar = ttk.Scrollbar(cards_wrap, orient="vertical", command=self._cards_yview)
+        self._cards_scrollbar.pack(side="right", fill="y")
+        self._cards_area = CardGrid(
+            cards_wrap, on_click=self.on_card_click, on_hover=self._on_card_hover
+        )
+        self._cards_area.configure(yscrollcommand=self._cards_scrollbar.set)
+        self._cards_area.pack(side="left", fill="both", expand=True)
 
         self._queue_area = ctk.CTkFrame(center, fg_color=theme.PANEL, corner_radius=14, height=170)
         self._queue_area.pack(fill="x", padx=(16, 8), pady=(8, 12))
@@ -384,36 +347,24 @@ class MainWindow(ctk.CTk):
                 btn.configure(fg_color=theme.ACCENT_SOFT, text_color=theme.ACCENT, font=font(14, "bold"))
             else:
                 btn.configure(fg_color="transparent", text_color=theme.TEXT, font=font(14))
-        for child in self._cards_area.winfo_children():
-            child.destroy()
-        self._op_cards.clear()
-
-        ops: list[tuple[Op, str]] = []
+        sections: list[tuple[str | None, list[tuple[Op, str]]]] = []
         for cat_label, cat_ops in ops_by_category():
-            if key != "all" and _category_key(cat_label) != key:
+            cat_key = _category_key(cat_label)
+            if key != "all" and cat_key != key:
                 continue
-            for op in cat_ops:
-                ops.append((op, color_map.get(_category_key(cat_label), theme.ACCENT)))
-        if key == "all":
-            ctk.CTkLabel(self._cards_area, text="常用", font=font(15, "bold"), text_color=theme.TEXT).grid(
-                row=0, column=0, sticky="w", padx=6, pady=(4, 6), columnspan=3)
-            row_start = 1
-        else:
-            row_start = 0
+            color = color_map.get(cat_key, theme.ACCENT)
+            items = [(op, color) for op in cat_ops]
+            sections.append((cat_label if key == "all" else None, items))
+        self._cards_area.set_sections(sections)
 
-        col = 0
-        row = row_start
-        for op, color in ops:
-            card = DropCard(self._cards_area, op, self, color)
-            card.grid(row=row, column=col, sticky="nsew", padx=6, pady=6)
-            self._op_cards[op.id] = card
-            col += 1
-            if col == 3:
-                col = 0
-                row += 1
-        if not ops:
-            ctk.CTkLabel(self._cards_area, text="这个分类下暂时没有功能。", font=font(13),
-                         text_color=theme.TEXT_MUTED).grid(row=0, column=0)
+    def _cards_yview(self, *args) -> None:
+        try:
+            self._cards_area.yview(*args)
+        except Exception:
+            pass
+
+    def _on_card_hover(self, op: Op | None) -> None:
+        pass
 
     # ------------------------------------------------------------ actions
     def on_card_click(self, op: Op) -> None:
@@ -514,6 +465,9 @@ class MainWindow(ctk.CTk):
         row = QueueRow(self._queue_list, task, self)
         row.pack(fill="x", pady=3, padx=4)
         self._queue_rows[task.id] = row
+        if dragdrop.DND_AVAILABLE:
+            self._register_drop(row)
+            self._register_drop_children(row)
 
     def _on_task_change(self, task: Task) -> None:
         if self._closed:
@@ -532,6 +486,8 @@ class MainWindow(ctk.CTk):
             row = self._queue_rows.get(task.id)
         if row is not None:
             row.update_view()
+        if task.is_active:
+            self._ensure_progress_poll()
         active = self._queue.active_count()
         done = sum(1 for t in self._queue.tasks() if t.status == STATUS_DONE)
         failed = sum(1 for t in self._queue.tasks() if t.status == STATUS_FAILED)
@@ -541,6 +497,26 @@ class MainWindow(ctk.CTk):
             self._queue_summary.configure(text=f"有任务失败：{task.error[:60]}")
         else:
             self._queue_summary.configure(text=f"进行中 {active} 个，已完成 {done} 个" + (f"，失败 {failed} 个" if failed else ""))
+
+    def _ensure_progress_poll(self) -> None:
+        if self._progress_job is None and not self._closed:
+            self._progress_job = self.after(150, self._poll_progress)
+
+    def _poll_progress(self) -> None:
+        self._progress_job = None
+        if self._closed:
+            return
+        active = False
+        for task in self._queue.tasks():
+            if task.status == "running":
+                row = self._queue_rows.get(task.id)
+                if row is not None:
+                    row.update_progress()
+                active = True
+            elif task.is_active:
+                active = True
+        if active:
+            self._progress_job = self.after(150, self._poll_progress)
 
     def _notify_done(self, task: Task) -> None:
         try:
@@ -577,60 +553,36 @@ class MainWindow(ctk.CTk):
     def _start_drop_listener(self) -> None:
         if not dragdrop.DND_AVAILABLE:
             return
+        # TkDND registers one OLE drop target per Tk widget on Windows, and a
+        # drop on a child window that is not itself registered may not bubble
+        # up reliably.  We therefore register the window plus its current
+        # descendants exactly once (74 widgets now, vs 417 with a 2 s full-tree
+        # re-scan in the old version).  Panels are modal dialogs and do not
+        # need drops; newly created queue rows register themselves.
+        self._register_drop(self)
+        self._register_drop_children(self)
 
-        def bind(widget):
-            try:
-                widget.drop_target_register("DND_Files")
-                widget.dnd_bind("<<DropEnter>>", self._on_drag_enter)
-                widget.dnd_bind("<<DropPosition>>", self._on_drag_move)
-                widget.dnd_bind("<<DropLeave>>", self._on_drag_leave)
-                widget.dnd_bind("<<Drop>>", self._on_drop)
-            except Exception:
-                pass
-            for child in widget.winfo_children():
-                bind(child)
-
-        bind(self)
-        self.after(2000, lambda: self._bind_new_widgets())
-
-    def _bind_new_widgets(self) -> None:
-        if self._closed or not dragdrop.DND_AVAILABLE:
-            return
-
-        def bind(widget):
-            if getattr(widget, "_dnd_bound", False):
-                return
-            try:
-                widget.drop_target_register("DND_Files")
-                widget.dnd_bind("<<DropEnter>>", self._on_drag_enter)
-                widget.dnd_bind("<<DropPosition>>", self._on_drag_move)
-                widget.dnd_bind("<<DropLeave>>", self._on_drag_leave)
-                widget.dnd_bind("<<Drop>>", self._on_drop)
-                widget._dnd_bound = True
-            except Exception:
-                pass
-            for child in widget.winfo_children():
-                bind(child)
-
-        bind(self)
-        if not self._closed:
-            self.after(2000, self._bind_new_widgets)
-
-    def _card_under(self, x_root: int, y_root: int) -> DropCard | None:
+    def _register_drop(self, widget) -> None:
         try:
-            widget = self.winfo_containing(x_root, y_root)
+            widget.drop_target_register("DND_Files")
+            widget.dnd_bind("<<DropEnter>>", self._on_drag_enter)
+            widget.dnd_bind("<<DropPosition>>", self._on_drag_move)
+            widget.dnd_bind("<<DropLeave>>", self._on_drag_leave)
+            widget.dnd_bind("<<Drop>>", self._on_drop)
         except Exception:
-            widget = None
-        while widget is not None:
-            if isinstance(widget, DropCard):
-                return widget
-            widget = getattr(widget, "master", None)
-        return None
+            pass
 
-    def _clear_hover(self) -> None:
-        if self._drop_hover is not None:
-            self._drop_hover.set_highlight(False)
-            self._drop_hover = None
+    def _register_drop_children(self, widget=None) -> None:
+        widget = widget or self
+        for child in widget.winfo_children():
+            self._register_drop(child)
+            self._register_drop_children(child)
+
+    def _card_under(self, x_root: int, y_root: int) -> Op | None:
+        try:
+            return self._cards_area.op_at_root(x_root, y_root)
+        except Exception:
+            return None
 
     def _on_drag_enter(self, event):
         try:
@@ -641,11 +593,9 @@ class MainWindow(ctk.CTk):
     def _on_drag_move(self, event):
         try:
             card = self._card_under(int(event.x_root), int(event.y_root))
-            if card is not self._drop_hover:
-                self._clear_hover()
-                if card is not None:
-                    card.set_highlight(True)
-                    self._drop_hover = card
+            if card is not self._drop_target:
+                self._drop_target = card
+                self._cards_area.set_drop_target(card)
             return event.action
         except Exception:
             return "copy"
@@ -710,9 +660,8 @@ class MainWindow(ctk.CTk):
             except Exception:
                 kinds.add("unknown")
 
-        card = self._card_under(x_root, y_root) if (x_root or y_root) else None
-        if card is not None:
-            op = card.op
+        op = self._card_under(x_root, y_root) if (x_root or y_root) else None
+        if op is not None:
             if op.query_only:
                 self.start_op(op, paths)
                 return

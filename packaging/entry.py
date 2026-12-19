@@ -1,4 +1,4 @@
-"""PyInstaller bootstrap (single-file exe): GUI, CLI flags, or ``--run``."""
+"""PyInstaller bootstrap: GUI, CLI flags, or ``--run``."""
 
 from __future__ import annotations
 

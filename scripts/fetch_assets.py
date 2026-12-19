@@ -71,7 +71,8 @@ def fetch_ffmpeg(force: bool) -> None:
     if (
         not force
         and marker.is_file()
-        and (BIN / "ffprobe.exe").is_file()
+        and all((BIN / name).is_file() for name in manifest.FFMPEG_WIN_BINARIES)
+        and all((BIN / name).is_file() for name in manifest.FFMPEG_WIN_DLLS)
         and (RESOURCES / "ffmpeg-LICENSE.txt").is_file()
     ):
         print("[ok]    bundled ffmpeg binaries present")
@@ -83,7 +84,8 @@ def fetch_ffmpeg(force: bool) -> None:
     BIN.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as zf:
         names = zf.namelist()
-        for wanted in manifest.FFMPEG_WIN_BINARIES:
+        wanted_names = list(manifest.FFMPEG_WIN_BINARIES) + list(manifest.FFMPEG_WIN_DLLS)
+        for wanted in wanted_names:
             member = next((n for n in names if n.endswith(f"/bin/{wanted}")), None)
             if member is None:
                 raise SystemExit(f"{wanted} not found inside {archive}")
@@ -116,7 +118,7 @@ def fetch_models(force: bool) -> None:
 def check(ffmpeg_only: bool) -> int:
     problems: list[str] = []
     if os.name == "nt":
-        for name in manifest.FFMPEG_WIN_BINARIES:
+        for name in list(manifest.FFMPEG_WIN_BINARIES) + list(manifest.FFMPEG_WIN_DLLS):
             if not (BIN / name).is_file():
                 problems.append(f"missing bin/{name}")
     if not ffmpeg_only:

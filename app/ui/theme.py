@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from functools import lru_cache
 
 import customtkinter as ctk
 
@@ -41,7 +42,9 @@ def pick_font() -> str:
 FONT_FAMILY = pick_font()
 
 
+@lru_cache(maxsize=64)
 def font(size: int = 14, weight: str = "normal") -> ctk.CTkFont:
+    """Return a shared CTkFont (creating a new one is surprisingly expensive)."""
     return ctk.CTkFont(family=FONT_FAMILY, size=size, weight=weight)
 
 
