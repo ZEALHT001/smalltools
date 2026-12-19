@@ -182,7 +182,10 @@ def denoise_op(task: Task) -> list[Path]:
             target = output_for(task, ctx, src, "清晰版", ext)
             chains = ["highpass=f=60", f"afftdn=nr={nr}:nf=-{int(noise_floor)}"]
             if rnnoise is not None:
-                chains.append(f"arnndn=m='{rnnoise.as_posix()}':mix={mix}")
+                # ffmpeg filter option parsing treats ':' as an option separator,
+                # so the Windows drive letter (C:/...) must be escaped.
+                model_arg = rnnoise.as_posix().replace(":", r"\:")
+                chains.append(f"arnndn=m='{model_arg}':mix={mix}")
             chains.append("acompressor=threshold=-20dB:ratio=2.5:attack=10:release=200")
             chains.append(loudnorm_filter(ctx, src, -16.0))
             chains.append("aresample=44100")
