@@ -96,10 +96,15 @@ jobs:
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP "mt-selfcheck.json"
-          & .\dist\MusicToolbox.exe --self-check --report $report
-          $code = $LASTEXITCODE
+          Remove-Item $report -ErrorAction SilentlyContinue
+          # The exe is a GUI-subsystem binary, so PowerShell's & operator does not
+          # wait for it. Start-Process -Wait gives us the real exit code.
+          $p = Start-Process -FilePath ".\dist\MusicToolbox.exe" -ArgumentList "--self-check", "--report", $report -Wait -PassThru
           if (Test-Path $report) { Get-Content $report -Raw }
-          if ($code -ne 0) { throw "self-check 失败 (exit $code)" }
+          if ($p.ExitCode -ne 0) { throw "self-check 失败 (exit $($p.ExitCode))" }
+          if (-not (Test-Path $report)) { throw "self-check 未生成报告文件" }
+          $json = Get-Content $report -Raw | ConvertFrom-Json
+          if (-not $json.ok) { throw "self-check 报告 ok=false: $($json.problems -join '; ')" }
 
       - name: Smoke test exe (real conversion)
         shell: pwsh
@@ -109,10 +114,10 @@ jobs:
           $src = Join-Path $tmp "smoke.wav"
           $edge = "app\resources\bin\ffmpeg.exe"
           & $edge -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:duration=2" -c:a pcm_s16le -y $src
-          $out = & .\dist\MusicToolbox.exe --run convert --params '{"format":"mp3_192"}' $src
-          if ($LASTEXITCODE -ne 0) { throw "转换失败" }
+          $p = Start-Process -FilePath ".\dist\MusicToolbox.exe" -ArgumentList "--run", "convert", "--params", '{"format":"mp3_192"}', $src -Wait -PassThru
           $mp3 = Join-Path $tmp "smoke_转换.mp3"
-          if (-not (Test-Path $mp3)) { throw "未找到输出文件: $mp3 ($out)" }
+          if ($p.ExitCode -ne 0) { throw "转换失败 (exit $($p.ExitCode))" }
+          if (-not (Test-Path $mp3)) { throw "未找到输出文件: $mp3" }
           if ((Get-Item $mp3).Length -lt 1000) { throw "输出文件过小" }
           "冒烟转换通过: $mp3"
 
